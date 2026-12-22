@@ -1,0 +1,6 @@
+{
+  "name": "KerjaRapi HRIS",
+  "description": "Platform HRIS SaaS multi-tenant untuk pengelolaan data karyawan, kehadiran dengan Pita Waktu, cuti, persetujuan, dan laporan operasional HR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

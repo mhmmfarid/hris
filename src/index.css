@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #F6F7F9;
+  --card: #FFFFFF;
+  --foreground: #17203A;
+  --muted-foreground: #56607A;
+  --border: #DDE1EA;
+  --input: #858EA3;
+  --primary: #2F3E9E;
+  --primary-foreground: #FFFFFF;
+  --accent: #ECEEFA;
+  --ring: #2F3E9E;
+  --destructive: #A92B2B;
+
+  /* Status tokens (DESIGN.md 3.1) */
+  --status-neutral-fg: #4D566B;
+  --status-neutral-bg: #ECEEF3;
+  --status-warning-fg: #855000;
+  --status-warning-bg: #FFF1D1;
+  --status-success-fg: #1B6B43;
+  --status-success-bg: #E2F3E9;
+  --status-danger-fg: #A92B2B;
+  --status-danger-bg: #FCE8E8;
+  --status-final-fg: #1F5A8A;
+  --status-final-bg: #E2EFF9;
+  --status-incomplete-fg: #8A3D12;
+  --status-incomplete-bg: #FDEADF;
+  --status-leave-fg: #5B3A8C;
+  --status-leave-bg: #F0E9FA;
+}
+
+.dark {
+  --background: #121623;
+  --card: #191E2E;
+  --foreground: #E8EAF2;
+  --muted-foreground: #A6AEC4;
+  --border: #2C3348;
+  --input: #69738F;
+  --primary: #A3AEF5;
+  --primary-foreground: #121623;
+  --accent: #252C48;
+  --ring: #A3AEF5;
+  --destructive: #F29B9B;
+
+  /* Dark mode optical adaptation keeping accessible WCAG AA contrast */
+  --status-neutral-fg: #CBD2E1;
+  --status-neutral-bg: #262C3D;
+  --status-warning-fg: #F5C26B;
+  --status-warning-bg: #3D2E14;
+  --status-success-fg: #7DD3A8;
+  --status-success-bg: #163326;
+  --status-danger-fg: #F29B9B;
+  --status-danger-bg: #3D1D22;
+  --status-final-fg: #8AC2EC;
+  --status-final-bg: #182F45;
+  --status-incomplete-fg: #F4AD82;
+  --status-incomplete-bg: #3D2518;
+  --status-leave-fg: #C5A8F0;
+  --status-leave-bg: #2D2142;
+}
+
+@layer base {
+  html {
+    font-family: 'Source Sans 3', system-ui, -apple-system, sans-serif;
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-size: 15px;
+    line-height: 22px;
+    overflow-x: hidden;
+  }
+
+  /* 2px visible keyboard focus ring (DESIGN.md 10) */
+  *:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Respect prefers-reduced-motion */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Typography tokens (DESIGN.md 4) */
+.type-display {
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.type-title {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-section {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.type-body {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.type-label {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.type-caption {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+}
+
+/* Diagonal hatch pattern for PitaWaktu keterlambatan (DESIGN.md 6) */
+.pita-late-hatch {
+  background-color: var(--status-warning-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--status-warning-fg) 0px,
+    var(--status-warning-fg) 1.5px,
+    transparent 1.5px,
+    transparent 5px
+  );
+}
