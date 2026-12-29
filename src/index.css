@@ -1,16 +1,45 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Nunito Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Nunito Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Primary Brand — Dragon-Fruit Pink/Magenta */
+  --color-brand-primary: #E60F6B;
+  --color-brand-primary-hover: #C40B5B;
+  --color-brand-primary-deep: #9E0649;
+  --color-brand-primary-light: #F43386;
+  --color-brand-soft: #FDEBF3;
+  --color-brand-border: #F8C5DC;
+
+  /* Semantic Status Tokens */
+  --color-semantic-success: #16845B;
+  --color-semantic-success-soft: #E8F5F0;
+  --color-semantic-success-border: #BCE2D3;
+  --color-semantic-warning: #D99022;
+  --color-semantic-warning-soft: #FDF4E6;
+  --color-semantic-warning-border: #F4D9AC;
+  --color-semantic-danger: #D64545;
+  --color-semantic-danger-soft: #FCECEC;
+  --color-semantic-danger-border: #F4BDBD;
+  --color-semantic-info: #3975B7;
+  --color-semantic-info-soft: #EBF2FA;
+  --color-semantic-info-border: #BFD6EE;
+
+  /* Neutrals */
+  --color-surface-canvas: #FAF7FA;
+  --color-surface-subtle: #F7F2F6;
+  --color-surface-border: #EFE4EC;
+  --color-ink-primary: #1E1B24;
+  --color-ink-muted: #625B6E;
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #FAF7FA;
+    color: #1E1B24;
   }
 
   h1, h2, h3, h4 {
@@ -19,12 +48,29 @@
   }
 
   button, a, input, select, textarea {
-    outline-color: #1d4ed8;
+    outline-color: #E60F6B;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.oxd-topbar-gradient {
+  background: linear-gradient(100deg, #C40B5B 0%, #E60F6B 52%, #F43386 100%);
+}
+
+.oxd-pill-active {
+  background: linear-gradient(95deg, #D90B63 0%, #F43386 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(230, 15, 107, 0.28);
+}
+
+.oxd-card {
+  background: #ffffff;
+  border-radius: 1.125rem;
+  box-shadow: 0 4px 18px rgba(30, 27, 36, 0.045);
+  border: 1px solid #EFE4EC;
 }
 
 @media (prefers-reduced-motion: reduce) {

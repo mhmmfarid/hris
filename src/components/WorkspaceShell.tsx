@@ -1,289 +1,420 @@
 import { useState, type ReactNode } from 'react';
 import {
+  BarChart3,
+  Bell,
+  Building2,
   CalendarClock,
-  CheckCircle2,
-  ClipboardCheck,
-  KeyRound,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   LayoutDashboard,
-  LogIn,
-  Mail,
+  LogOut,
   Menu,
-  UserPlus,
+  Search,
+  Settings,
+  Shield,
   Users,
   X,
 } from 'lucide-react';
-import type { AppScreen, Employee, PortalRole, WorkspaceAccount } from '../types/hr';
+import type { AppNotification, AppScreen, Employee, Tenant, UserRole } from '../types/hr';
 import { Avatar } from './Avatar';
+import { BrandLogo } from './BrandLogo';
 
 interface WorkspaceShellProps {
   currentScreen: AppScreen;
-  portalRole: PortalRole;
-  workspace: WorkspaceAccount;
-  currentUser: Employee;
-  pendingLeavesCount: number;
-  pendingCorrectionsCount: number;
-  breadcrumb: string;
-  primaryAction?: {
-    label: string;
-    onClick: () => void;
-  };
+  activeRole: UserRole;
+  tenants: Tenant[];
+  activeTenant: Tenant;
+  currentUser: Employee | null;
+  notifications: AppNotification[];
+  pendingApprovalsCount: number;
+  pageTitle: string;
   onNavigate: (screen: AppScreen) => void;
-  onSwitchRole: (role: PortalRole) => void;
+  onSwitchTenant: (tenantId: string) => void;
+  onSwitchRole: (role: UserRole) => void;
+  onMarkNotificationRead: (id: string) => void;
+  onLogout: () => void;
   children: ReactNode;
 }
 
+const ROLE_LABELS: Record<UserRole, string> = {
+  tenant_admin: 'Tenant Admin',
+  hr: 'HR',
+  manager: 'Manager',
+  employee: 'Employee',
+  platform_admin: 'Platform Admin',
+};
+
 export function WorkspaceShell({
   currentScreen,
-  portalRole,
-  workspace,
+  activeRole,
+  tenants,
+  activeTenant,
   currentUser,
-  pendingLeavesCount,
-  pendingCorrectionsCount,
-  breadcrumb,
-  primaryAction,
+  notifications,
+  pendingApprovalsCount,
+  pageTitle,
   onNavigate,
+  onSwitchTenant,
   onSwitchRole,
+  onMarkNotificationRead,
+  onLogout,
   children,
 }: WorkspaceShellProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [notifOpen, setNotifOpen] = useState(false);
 
-  const mainNavItems: {
+  const isPlatform = activeRole === 'platform_admin';
+
+  const allNavItems: {
     screen: AppScreen;
     label: string;
     icon: typeof LayoutDashboard;
-    count?: number;
-    hrOnly?: boolean;
+    roles: UserRole[];
+    badge?: number;
   }[] = [
     {
-      screen: portalRole === 'hr' ? 'hr-dashboard' : 'employee-dashboard',
-      label: portalRole === 'hr' ? 'Beranda HR' : 'Beranda Karyawan',
+      screen: 'dashboard',
+      label: 'Beranda',
       icon: LayoutDashboard,
+      roles: ['tenant_admin', 'hr', 'manager', 'employee'],
     },
     {
-      screen: 'employee-management',
-      label: 'Manajemen Karyawan',
+      screen: 'employees',
+      label:
+        activeRole === 'manager'
+          ? 'Tim Saya'
+          : activeRole === 'employee'
+          ? 'Profil Saya'
+          : 'Karyawan (PIM)',
       icon: Users,
-      hrOnly: true,
+      roles: ['tenant_admin', 'hr', 'manager', 'employee'],
     },
     {
-      screen: 'leave-requests',
-      label: 'Pengajuan Cuti',
+      screen: 'organization',
+      label: 'Organisasi',
+      icon: Building2,
+      roles: ['tenant_admin', 'hr'],
+    },
+    {
+      screen: 'attendance',
+      label: 'Kehadiran',
+      icon: Clock,
+      roles: ['tenant_admin', 'hr', 'manager', 'employee'],
+    },
+    {
+      screen: 'leave',
+      label: 'Cuti',
       icon: CalendarClock,
-      count: portalRole === 'hr' ? pendingLeavesCount : undefined,
+      roles: ['tenant_admin', 'hr', 'manager', 'employee'],
     },
     {
-      screen: 'attendance-detail',
-      label: 'Detail & Koreksi Absensi',
-      icon: ClipboardCheck,
-      count: portalRole === 'hr' ? pendingCorrectionsCount : undefined,
+      screen: 'approvals',
+      label: 'Persetujuan',
+      icon: CheckSquare,
+      roles: ['tenant_admin', 'hr', 'manager'],
+      badge: pendingApprovalsCount,
+    },
+    {
+      screen: 'reports',
+      label: 'Laporan',
+      icon: BarChart3,
+      roles: ['tenant_admin', 'hr', 'manager'],
+    },
+    {
+      screen: 'settings',
+      label: 'Pengaturan & Audit',
+      icon: Settings,
+      roles: ['tenant_admin', 'hr'],
+    },
+    {
+      screen: 'platform-admin',
+      label: 'Platform Tenant',
+      icon: Shield,
+      roles: ['platform_admin'],
     },
   ];
 
-  const onboardingLinks: { screen: AppScreen; label: string; icon: typeof Mail }[] = [
-    { screen: 'register', label: 'Daftar Ruang Kerja', icon: UserPlus },
-    { screen: 'gmail-activation', label: 'Gmail: Aktivasi Akun', icon: Mail },
-    { screen: 'account-active', label: 'Status Akun Aktif', icon: CheckCircle2 },
-    { screen: 'gmail-credentials', label: 'Gmail: Kredensial Login', icon: KeyRound },
-    { screen: 'login', label: 'Masuk Ruang Kerja', icon: LogIn },
-  ];
+  const visibleNav = allNavItems.filter(
+    (item) =>
+      item.roles.includes(activeRole) &&
+      (!menuSearch.trim() || item.label.toLowerCase().includes(menuSearch.trim().toLowerCase()))
+  );
 
-  const handleNavClick = (screen: AppScreen) => {
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleNav = (screen: AppScreen) => {
     onNavigate(screen);
-    setMobileMenuOpen(false);
+    setMobileOpen(false);
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200">
-      <div className="px-5 h-16 flex items-center justify-between border-b border-slate-200 shrink-0">
+    <div className="flex flex-col h-full bg-white shadow-[2px_0_18px_rgba(30,27,36,0.06)] relative border-r border-[#EFE4EC]">
+      {/* Brand Header */}
+      <div className="h-16 px-4 flex items-center justify-between border-b border-[#EFE4EC] shrink-0">
         <button
           type="button"
-          onClick={() => handleNavClick(portalRole === 'hr' ? 'hr-dashboard' : 'employee-dashboard')}
-          className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap cursor-pointer"
+          onClick={() => handleNav(isPlatform ? 'platform-admin' : 'dashboard')}
+          className="cursor-pointer flex items-center"
         >
-          LokaHR
+          <BrandLogo compact={collapsed} size="md" />
         </button>
         <button
           type="button"
-          onClick={() => setMobileMenuOpen(false)}
-          aria-label="Tutup menu navigasi"
-          className="lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-lg"
+          onClick={() => setMobileOpen(false)}
+          aria-label="Tutup menu"
+          className="lg:hidden p-1.5 rounded-lg text-[#625B6E] hover:bg-[#F7F2F6]"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Workspace identity & portal role switcher */}
-      <div className="px-4 py-4 border-b border-slate-200 space-y-3">
-        <div>
-          <p className="text-xs font-medium text-slate-500 truncate">{workspace.companyName}</p>
-          <p className="text-xs font-mono text-slate-400 truncate mt-0.5">{workspace.subdomain}.lokahr.id</p>
-        </div>
+      {/* Signature circular collapse button */}
+      <button
+        type="button"
+        onClick={() => setCollapsed((c) => !c)}
+        aria-label={collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+        className="hidden lg:flex items-center justify-center w-7 h-7 rounded-full bg-[#E60F6B] text-white shadow-md absolute -right-3.5 top-[52px] z-30 hover:bg-[#C40B5B] transition-colors cursor-pointer"
+      >
+        {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+      </button>
 
-        <div
-          role="group"
-          aria-label="Pilih portal peran"
-          className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              onSwitchRole('hr');
-              setMobileMenuOpen(false);
-            }}
-            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              portalRole === 'hr'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Admin HR
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onSwitchRole('employee');
-              setMobileMenuOpen(false);
-            }}
-            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              portalRole === 'employee'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Karyawan
-          </button>
+      {/* Sidebar Search */}
+      {!collapsed && (
+        <div className="px-4 pt-4 pb-2">
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#8A8296] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+              placeholder="Search"
+              aria-label="Cari menu"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-[#F7F2F6] border border-transparent focus:border-[#E60F6B] focus:bg-white rounded-full outline-none transition-colors"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Primary Workspace Menu */}
-      <nav aria-label="Menu utama ruang kerja" className="px-3 py-4 flex-1 overflow-y-auto space-y-6">
-        <div className="space-y-1">
-          <p className="px-2.5 pb-1 text-xs font-medium text-slate-500">Menu Ruang Kerja</p>
-          {mainNavItems
-            .filter((item) => !item.hrOnly || portalRole === 'hr')
-            .map((item) => {
-              const Icon = item.icon;
-              const isActive =
-                currentScreen === item.screen ||
-                (item.screen === 'hr-dashboard' && currentScreen === 'hr-dashboard') ||
-                (item.screen === 'employee-dashboard' && currentScreen === 'employee-dashboard');
-              return (
-                <button
-                  key={item.screen}
-                  type="button"
-                  onClick={() => handleNavClick(item.screen)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+      {/* Navigation Links */}
+      <nav aria-label="Menu utama" className="flex-1 overflow-y-auto py-3 pr-3 space-y-1">
+        {visibleNav.map((item) => {
+          const Icon = item.icon;
+          const isActive = currentScreen === item.screen;
+          return (
+            <button
+              key={item.screen}
+              type="button"
+              onClick={() => handleNav(item.screen)}
+              aria-current={isActive ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              className={`w-full flex items-center justify-between gap-2.5 pl-5 pr-4 py-2.5 rounded-r-full text-sm font-semibold transition-all cursor-pointer ${
+                isActive
+                  ? 'oxd-pill-active'
+                  : 'text-[#625B6E] hover:bg-[#FDEBF3] hover:text-[#C40B5B]'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </span>
+              {!collapsed && item.badge !== undefined && item.badge > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+                    isActive ? 'bg-white/25 text-white' : 'bg-[#FDEBF3] text-[#E60F6B]'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.count !== undefined && item.count > 0 && (
-                    <span className="text-xs font-mono tabular-nums text-amber-700 font-semibold shrink-0">
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-        </div>
-
-        {/* Onboarding & Email Prototype Flow */}
-        <div className="pt-4 border-t border-slate-200 space-y-1">
-          <p className="px-2.5 pb-1 text-xs font-medium text-slate-500">Alur Daftar & Email Gmail</p>
-          {onboardingLinks.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.screen}
-                type="button"
-                onClick={() => handleNavClick(item.screen)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-              >
-                <Icon className="w-4 h-4 shrink-0 text-slate-400" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </nav>
 
-      {/* Signed-in user footer */}
-      <div className="p-4 border-t border-slate-200 flex items-center gap-3 shrink-0">
-        <Avatar name={currentUser.name} src={currentUser.avatarUrl} size="sm" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-slate-900 truncate">{currentUser.name}</p>
-          <p className="text-xs text-slate-500 truncate">
-            {portalRole === 'hr' ? 'Admin HR' : currentUser.roleTitle}
-          </p>
+      {/* Tenant Context Footer */}
+      {!collapsed && (
+        <div className="p-4 border-t border-[#EFE4EC] bg-[#FAF7FA] space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#625B6E]">
+              {isPlatform ? 'Mode Operator SaaS' : 'Tenant Aktif'}
+            </span>
+            {!isPlatform && (
+              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#FDEBF3] text-[#C40B5B]">
+                {activeTenant.plan}
+              </span>
+            )}
+          </div>
+          {!isPlatform ? (
+            <select
+              aria-label="Ganti tenant aktif"
+              value={activeTenant.id}
+              onChange={(e) => onSwitchTenant(e.target.value)}
+              className="w-full text-xs font-semibold text-[#1E1B24] bg-white border border-[#EFE4EC] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#E60F6B]"
+            >
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.companyName}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-xs text-[#625B6E]">
+              Isolasi ketat: Platform Admin tidak dapat membaca data HR tenant.
+            </p>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-[#FAF7FA] text-[#1E1B24]">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
+      <aside
+        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-20 transition-all duration-200 ${
+          collapsed ? 'w-20' : 'w-64'
+        }`}
+      >
         {sidebarContent}
       </aside>
 
-      {/* Mobile Drawer Overlay */}
-      {mobileMenuOpen && (
+      {/* Mobile Sidebar Drawer */}
+      {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="w-72 max-w-[85vw] h-full">{sidebarContent}</div>
           <button
             type="button"
             aria-label="Tutup latar menu"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={() => setMobileOpen(false)}
             className="flex-1 bg-slate-900/40"
           />
         </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Content Wrapper */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        {/* Signature Dragon-Fruit Pink Gradient Topbar */}
+        <header className="sticky top-0 z-20 oxd-topbar-gradient text-white h-16 px-4 sm:px-6 flex items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={() => setMobileOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg"
+              className="lg:hidden p-2 -ml-1 rounded-lg hover:bg-white/15 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 truncate hidden sm:inline">{workspace.companyName}</span>
-              <span aria-hidden="true" className="text-slate-300 hidden sm:inline">
-                /
-              </span>
-              <span className="font-semibold text-slate-900 truncate">{breadcrumb}</span>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">{pageTitle}</h1>
+              {!isPlatform && (
+                <p className="text-[11px] text-white/85 truncate hidden sm:block">
+                  {activeTenant.companyName} • {activeTenant.timezone}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-500 whitespace-nowrap tabular-nums">
-              Senin, 28 Des 2026
-            </span>
-            {primaryAction && (
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Role Switcher Pill */}
+            <select
+              aria-label="Ganti peran demo RBAC"
+              value={activeRole}
+              onChange={(e) => onSwitchRole(e.target.value as UserRole)}
+              className="text-xs font-bold bg-white/20 hover:bg-white/25 text-white border border-white/30 rounded-full px-3 py-1.5 outline-none cursor-pointer [&>option]:text-[#1E1B24]"
+            >
+              {(Object.keys(ROLE_LABELS) as UserRole[]).map((r) => (
+                <option key={r} value={r}>
+                  Role: {ROLE_LABELS[r]}
+                </option>
+              ))}
+            </select>
+
+            {/* Notifications Bell */}
+            {!isPlatform && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((o) => !o)}
+                  aria-label="Buka notifikasi"
+                  className="relative p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+                >
+                  <Bell className="w-4 h-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#D99022] text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 bg-white text-[#1E1B24] rounded-2xl shadow-xl border border-[#EFE4EC] z-40 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[#EFE4EC] flex items-center justify-between">
+                      <span className="text-xs font-bold">Notifikasi ({unreadCount} baru)</span>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-[#8A8296] hover:text-[#1E1B24] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE4EC]">
+                      {notifications.length === 0 ? (
+                        <p className="p-4 text-xs text-[#625B6E] text-center">Belum ada notifikasi.</p>
+                      ) : (
+                        notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => onMarkNotificationRead(n.id)}
+                            className={`w-full text-left p-3.5 hover:bg-[#FAF7FA] transition-colors cursor-pointer ${
+                              !n.read ? 'bg-[#FDEBF3]/60' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#1E1B24]">{n.title}</span>
+                              {!n.read && <span className="w-2 h-2 rounded-full bg-[#E60F6B]" />}
+                            </div>
+                            <p className="text-xs text-[#625B6E] mt-0.5 leading-relaxed">{n.message}</p>
+                            <p className="text-[10px] text-[#8A8296] mt-1">{n.createdAt}</p>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* User Pill + Logout */}
+            <div className="flex items-center gap-2 bg-white/15 rounded-full pl-1.5 pr-3 py-1">
+              <Avatar
+                name={isPlatform ? 'Dimas Operator' : currentUser?.name ?? activeTenant.adminName}
+                src={currentUser?.avatarUrl}
+                size="sm"
+              />
+              <span className="text-xs font-bold hidden md:inline max-w-[120px] truncate">
+                {isPlatform ? 'Dimas (SaaS)' : currentUser?.name ?? activeTenant.adminName}
+              </span>
               <button
                 type="button"
-                onClick={primaryAction.onClick}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={onLogout}
+                title="Keluar ke halaman Login"
+                aria-label="Keluar"
+                className="p-1 rounded-full hover:bg-white/20 cursor-pointer ml-0.5"
               >
-                {primaryAction.label}
+                <LogOut className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-8 max-w-[1280px] w-full mx-auto">
+        {/* Main Workspace Canvas */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1360px] w-full mx-auto">
           {children}
         </main>
       </div>

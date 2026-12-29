@@ -1,532 +1,872 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Search, X } from 'lucide-react';
-import type { Department, Employee, EmployeeStatus } from '../../types/hr';
-import { filterEmployees } from '../../utils/hrLogic';
+import {
+  FileText,
+  History,
+  Plus,
+  Search,
+  Upload,
+  UserMinus,
+  X,
+} from 'lucide-react';
+import type {
+  AttendanceRecord,
+  Employee,
+  EmployeeDocument,
+  EmploymentStatus,
+  LeaveRequest,
+  OrganizationDepartment,
+  OrganizationLocation,
+  OrganizationPosition,
+  ShiftSchedule,
+  Tenant,
+  UserRole,
+} from '../../types/hr';
+import { checkTenantQuota, filterEmployees, formatMinutes } from '../../utils/hrLogic';
 import { Avatar } from '../Avatar';
+import { StatusBadge } from '../StatusBadge';
 
 interface EmployeeManagementViewProps {
+  activeRole: UserRole;
+  activeTenant: Tenant;
+  currentUser: Employee | null;
   employees: Employee[];
-  openAddModalTrigger: number;
-  onAddEmployee: (employee: Omit<Employee, 'id' | 'nip' | 'annualLeaveUsed' | 'sickLeaveUsed'>) => void;
-  onUpdateEmployee: (employeeId: string, patch: Partial<Employee>) => void;
+  departments: OrganizationDepartment[];
+  positions: OrganizationPosition[];
+  locations: OrganizationLocation[];
+  shifts: ShiftSchedule[];
+  attendance: AttendanceRecord[];
+  leaves: LeaveRequest[];
+  onAddEmployee: (payload: {
+    nip: string;
+    name: string;
+    email: string;
+    phone: string;
+    departmentId: string;
+    positionId: string;
+    locationId: string;
+    managerId: string | null;
+    shiftId: string;
+    employmentStatus: EmploymentStatus;
+    joinDate: string;
+  }) => { ok: boolean; error?: string };
+  onUpdateEmployeeJob: (
+    employeeId: string,
+    patch: { departmentId: string; positionId: string; employmentStatus: EmploymentStatus; effectiveDate: string }
+  ) => void;
+  onAddDocument: (employeeId: string, doc: Omit<EmployeeDocument, 'id' | 'uploadedAt'>) => void;
+  onOffboardEmployee: (employeeId: string, replacementManagerId: string | null) => void;
 }
 
-const DEPARTMENTS: Department[] = [
-  'Engineering',
-  'Produk',
-  'Operasional',
-  'Pemasaran',
-  'Keuangan',
-  'SDM',
-];
-
-const STATUS_STYLE: Record<EmployeeStatus, string> = {
-  Aktif: 'text-emerald-700 font-semibold',
-  Cuti: 'text-amber-700 font-semibold',
-  Nonaktif: 'text-red-700 font-semibold',
-};
+type ProfileTab = 'overview' | 'job' | 'contracts' | 'documents' | 'attendance' | 'leave' | 'history';
 
 export function EmployeeManagementView({
+  activeRole,
+  activeTenant,
+  currentUser,
   employees,
-  openAddModalTrigger,
+  departments,
+  positions,
+  locations,
+  shifts,
+  attendance,
+  leaves,
   onAddEmployee,
-  onUpdateEmployee,
+  onUpdateEmployeeJob,
+  onAddDocument,
+  onOffboardEmployee,
 }: EmployeeManagementViewProps) {
+  const canManage = activeRole === 'tenant_admin' || activeRole === 'hr';
+  const isManager = activeRole === 'manager';
+  const isEmployee = activeRole === 'employee';
+
+  // RBAC Scoping (PRD 2.1)
+  const visibleEmployees = isEmployee && currentUser
+    ? employees.filter((e) => e.id === currentUser.id)
+    : isManager && currentUser
+    ? employees.filter((e) => e.managerId === currentUser.id || e.id === currentUser.id)
+    : employees;
+
   const [search, setSearch] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState<Department | 'Semua'>('Semua');
-  const [statusFilter, setStatusFilter] = useState<EmployeeStatus | 'Semua'>('Semua');
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [deptFilter, setDeptFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<EmploymentStatus | 'all'>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(
+    isEmployee && currentUser ? currentUser.id : null
+  );
+  const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [lastTrigger, setLastTrigger] = useState(openAddModalTrigger);
 
-  // Sync external "Tambah Karyawan" header button trigger
-  if (openAddModalTrigger !== lastTrigger) {
-    setLastTrigger(openAddModalTrigger);
-    setIsAddOpen(true);
-  }
+  // Add Employee form state
+  const [nip, setNip] = useState('');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? '');
+  const [positionId, setPositionId] = useState(positions[0]?.id ?? '');
+  const [locationId, setLocationId] = useState(locations[0]?.id ?? '');
+  const [managerId, setManagerId] = useState('');
+  const [shiftId, setShiftId] = useState(shifts[0]?.id ?? '');
+  const [employmentStatus, setEmploymentStatus] = useState<EmploymentStatus>('probation');
+  const [formError, setFormError] = useState<string | null>(null);
 
-  // Add employee form state
-  const [newName, setNewName] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [newRoleTitle, setNewRoleTitle] = useState('');
-  const [newDept, setNewDept] = useState<Department>('Engineering');
-  const [newShift, setNewShift] = useState('Reguler (09:00 – 18:00)');
-  const [newLocation, setNewLocation] = useState('Kantor Pusat — Jakarta');
-  const [newQuota, setNewQuota] = useState(12);
-  const [addError, setAddError] = useState<string | null>(null);
+  // Offboarding state (US-08, BR-05)
+  const [offboardTarget, setOffboardTarget] = useState<Employee | null>(null);
+  const [replacementManagerId, setReplacementManagerId] = useState('');
 
-  const filtered = filterEmployees(employees, search, departmentFilter, statusFilter);
-  const selectedEmployee = employees.find((e) => e.id === selectedEmployeeId) || null;
+  // Document upload state (US-07, FR-006)
+  const [docName, setDocName] = useState('');
+  const [docCategory, setDocCategory] = useState<EmployeeDocument['category']>('Kontrak');
+  const [docVisible, setDocVisible] = useState(true);
+
+  // Job mutation state (US-06, BR-08)
+  const [editDeptId, setEditDeptId] = useState('');
+  const [editPosId, setEditPosId] = useState('');
+  const [editStatus, setEditStatus] = useState<EmploymentStatus>('permanent');
+  const [effectiveDate, setEffectiveDate] = useState('2027-01-01');
+
+  const filtered = filterEmployees(visibleEmployees, search, deptFilter, statusFilter);
+  const selectedEmployee = visibleEmployees.find((e) => e.id === selectedId) ?? null;
+  const quota = checkTenantQuota(activeTenant, employees);
+
+  const openProfile = (emp: Employee) => {
+    setSelectedId(emp.id);
+    setActiveTab('overview');
+    setEditDeptId(emp.departmentId);
+    setEditPosId(emp.positionId);
+    setEditStatus(emp.employmentStatus);
+  };
 
   const handleAddSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (newName.trim().length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim()) || !newRoleTitle.trim()) {
-      setAddError('Nama lengkap, email valid, dan jabatan wajib diisi.');
+    if (!nip.trim() || !name.trim() || !email.trim()) {
+      setFormError('NIP, Nama Lengkap, dan Email wajib diisi.');
       return;
     }
-    setAddError(null);
-    onAddEmployee({
-      name: newName.trim(),
-      email: newEmail.trim().toLowerCase(),
-      roleTitle: newRoleTitle.trim(),
-      department: newDept,
-      status: 'Aktif',
-      shift: newShift,
-      location: newLocation,
-      joinDate: '2026-12-28',
-      annualLeaveQuota: Number(newQuota) || 12,
+    const res = onAddEmployee({
+      nip: nip.trim().toUpperCase(),
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      phone: phone.trim() || '0812-0000-0000',
+      departmentId: departmentId || departments[0]?.id,
+      positionId: positionId || positions[0]?.id,
+      locationId: locationId || locations[0]?.id,
+      managerId: managerId || null,
+      shiftId: shiftId || shifts[0]?.id,
+      employmentStatus,
+      joinDate: '2026-12-29',
     });
-    setNewName('');
-    setNewEmail('');
-    setNewRoleTitle('');
+    if (!res.ok) {
+      setFormError(res.error ?? 'Gagal menambahkan karyawan.');
+      return;
+    }
+    setFormError(null);
+    setNip('');
+    setName('');
+    setEmail('');
+    setPhone('');
     setIsAddOpen(false);
   };
 
+  const handleDocumentSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedEmployee || !docName.trim()) return;
+    onAddDocument(selectedEmployee.id, {
+      name: docName.trim().endsWith('.pdf') ? docName.trim() : `${docName.trim()}.pdf`,
+      category: docCategory,
+      fileType: 'PDF',
+      sizeKb: 320,
+      visibleToEmployee: docVisible,
+    });
+    setDocName('');
+  };
+
+  const subordinatesOfOffboardTarget = offboardTarget
+    ? employees.filter((e) => e.managerId === offboardTarget.id && e.employmentStatus !== 'offboarded')
+    : [];
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="space-y-5">
+      {/* Header Strip */}
+      <div className="oxd-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Manajemen Karyawan HR</h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Kelola direktori tim, penempatan departemen, jadwal shift, dan status aktif karyawan.
+          <h2 className="text-lg font-bold text-[#1E1B24]">
+            {isEmployee ? 'Profil Karyawan Saya' : isManager ? 'Direktori Tim Langsung' : 'Direktori Karyawan (PIM)'}
+          </h2>
+          <p className="text-xs text-[#625B6E] mt-0.5">
+            Single source of truth data karyawan, kontrak, dokumen privat, dan histori jabatan.
+            {canManage && (
+              <span className="ml-2 font-mono font-bold text-[#E60F6B]">
+                Kuota Tenant: {quota.used}/{quota.limit} aktif
+              </span>
+            )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setIsAddOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          Tambah Karyawan
-        </button>
+
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setIsAddOpen(true)}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold text-white bg-[#16845B] hover:bg-[#116A49] shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            Tambah Karyawan
+          </button>
+        )}
       </div>
 
-      {/* Filters */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-full sm:w-64">
-              <label htmlFor="emp-search" className="sr-only">
-                Cari karyawan
-              </label>
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      {/* Filter & Table (hidden for Employee single-profile view) */}
+      {!isEmployee && (
+        <section className="oxd-card overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-[#EFE4EC] flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-[#8A8296] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
-                id="emp-search"
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama, NIP, atau jabatan..."
-                className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-600 outline-none"
+                placeholder="Cari nama, NIP, email, atau jabatan..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-[#F7F2F6] border border-transparent focus:border-[#E60F6B] focus:bg-white rounded-full outline-none"
               />
             </div>
-
-            <div>
-              <label htmlFor="emp-dept-filter" className="sr-only">
-                Filter departemen
-              </label>
-              <select
-                id="emp-dept-filter"
-                value={departmentFilter}
-                onChange={(e) => setDepartmentFilter(e.target.value as Department | 'Semua')}
-                className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:border-blue-600 outline-none"
-              >
-                <option value="Semua">Semua Departemen</option>
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              aria-label="Filter departemen"
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-semibold bg-[#F7F2F6] rounded-full outline-none border border-transparent focus:border-[#E60F6B]"
+            >
+              <option value="all">Semua Departemen</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter status kerja"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as EmploymentStatus | 'all')}
+              className="px-3 py-2 text-xs font-semibold bg-[#F7F2F6] rounded-full outline-none border border-transparent focus:border-[#E60F6B]"
+            >
+              <option value="all">Semua Status</option>
+              <option value="permanent">Tetap (PKWTT)</option>
+              <option value="contract">Kontrak (PKWT)</option>
+              <option value="probation">Probation</option>
+              <option value="offboarded">Nonaktif</option>
+            </select>
           </div>
 
-          <div
-            role="group"
-            aria-label="Filter status karyawan"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start lg:self-auto"
-          >
-            {(['Semua', 'Aktif', 'Cuti', 'Nonaktif'] as const).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => setStatusFilter(status)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  statusFilter === status
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {status}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* High-Density Directory Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                <th className="py-3 px-6">Karyawan</th>
-                <th className="py-3 px-4">NIP</th>
-                <th className="py-3 px-4">Departemen</th>
-                <th className="py-3 px-4">Shift & Lokasi</th>
-                <th className="py-3 px-4 text-right">Sisa Cuti</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-6 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-sm">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 px-6 text-center text-slate-500">
-                    Tidak ada karyawan yang sesuai dengan kriteria pencarian.
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#FAF7FA] border-b border-[#EFE4EC] text-[11px] font-bold uppercase tracking-wider text-[#625B6E]">
+                  <th className="py-3 px-4">Karyawan</th>
+                  <th className="py-3 px-4">NIP</th>
+                  <th className="py-3 px-4">Departemen & Jabatan</th>
+                  <th className="py-3 px-4">Lokasi</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
-              ) : (
-                filtered.map((emp) => {
-                  const remaining = Math.max(0, emp.annualLeaveQuota - emp.annualLeaveUsed);
-                  return (
-                    <tr key={emp.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3 px-6">
-                        <div className="flex items-center gap-3">
+              </thead>
+              <tbody className="divide-y divide-[#EFE4EC] text-xs">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-[#625B6E]">
+                      Tidak ada karyawan yang sesuai filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((emp) => (
+                    <tr
+                      key={emp.id}
+                      className={`hover:bg-[#FDEBF3]/40 transition-colors ${
+                        selectedId === emp.id ? 'bg-[#FDEBF3]/60' : ''
+                      }`}
+                    >
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2.5">
                           <Avatar name={emp.name} src={emp.avatarUrl} size="sm" />
-                          <div className="min-w-0">
-                            <p className="font-medium text-slate-900 truncate">{emp.name}</p>
-                            <p className="text-xs text-slate-500 truncate">{emp.roleTitle}</p>
+                          <div>
+                            <p className="font-bold text-[#1E1B24]">{emp.name}</p>
+                            <p className="text-[11px] text-[#625B6E]">{emp.email}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                        {emp.nip}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">{emp.department}</td>
+                      <td className="py-3 px-4 font-mono text-[#625B6E]">{emp.nip}</td>
                       <td className="py-3 px-4">
-                        <p className="text-xs text-slate-800">{emp.shift}</p>
-                        <p className="text-xs text-slate-500">{emp.location}</p>
+                        <p className="font-semibold text-[#1E1B24]">{emp.roleTitle}</p>
+                        <p className="text-[11px] text-[#625B6E]">{emp.departmentName}</p>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-800">
-                        {remaining} / {emp.annualLeaveQuota} hr
-                      </td>
+                      <td className="py-3 px-4 text-[#625B6E]">{emp.locationName}</td>
                       <td className="py-3 px-4">
-                        <span className={`text-xs ${STATUS_STYLE[emp.status]}`}>{emp.status}</span>
+                        <StatusBadge status={emp.employmentStatus} />
                       </td>
-                      <td className="py-3 px-6 text-right">
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => setSelectedEmployeeId(emp.id)}
-                          aria-label={`Kelola detail ${emp.name}`}
-                          className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer whitespace-nowrap"
+                          onClick={() => openProfile(emp)}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold text-[#C40B5B] bg-[#FDEBF3] hover:bg-[#E60F6B] hover:text-white transition-colors cursor-pointer"
                         >
-                          Detail
+                          Detail Profil
                         </button>
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-500 tabular-nums">
-          Menampilkan {filtered.length} dari {employees.length} karyawan
-        </div>
-      </section>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
-      {/* Slide-Over Detail & Quick Edit Drawer */}
+      {/* 7-Tab Employee Profile Panel */}
       {selectedEmployee && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40">
-          <button
-            type="button"
-            aria-label="Tutup panel detail karyawan"
-            onClick={() => setSelectedEmployeeId(null)}
-            className="flex-1 cursor-default"
-          />
-          <aside
-            aria-label={`Detail karyawan ${selectedEmployee.name}`}
-            className="w-full max-w-md bg-white h-full border-l border-slate-200 flex flex-col overflow-y-auto"
-          >
-            <div className="p-6 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <Avatar name={selectedEmployee.name} src={selectedEmployee.avatarUrl} size="md" />
-                <div className="min-w-0">
-                  <h2 className="text-base font-bold text-slate-900 truncate">
-                    {selectedEmployee.name}
-                  </h2>
-                  <p className="text-xs font-mono text-slate-500">{selectedEmployee.nip}</p>
+        <section className="oxd-card overflow-hidden">
+          <div className="p-5 bg-[#FAF7FA] border-b border-[#EFE4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <Avatar name={selectedEmployee.name} src={selectedEmployee.avatarUrl} size="lg" />
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-extrabold text-[#1E1B24]">{selectedEmployee.name}</h3>
+                  <StatusBadge status={selectedEmployee.employmentStatus} />
                 </div>
+                <p className="text-xs text-[#625B6E] mt-0.5">
+                  {selectedEmployee.roleTitle} • {selectedEmployee.departmentName} •{' '}
+                  <span className="font-mono">{selectedEmployee.nip}</span>
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedEmployeeId(null)}
-                aria-label="Tutup panel"
-                className="p-2 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
-            <div className="p-6 space-y-5 flex-1 text-sm">
-              <div>
-                <label htmlFor="edit-emp-role" className="block text-xs font-medium text-slate-600 mb-1.5">
-                  Jabatan
-                </label>
-                <input
-                  id="edit-emp-role"
-                  type="text"
-                  value={selectedEmployee.roleTitle}
-                  onChange={(e) =>
-                    onUpdateEmployee(selectedEmployee.id, { roleTitle: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="edit-emp-dept" className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Departemen
-                  </label>
-                  <select
-                    id="edit-emp-dept"
-                    value={selectedEmployee.department}
-                    onChange={(e) =>
-                      onUpdateEmployee(selectedEmployee.id, {
-                        department: e.target.value as Department,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
-                  >
-                    {DEPARTMENTS.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="edit-emp-status" className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Status Kerja
-                  </label>
-                  <select
-                    id="edit-emp-status"
-                    value={selectedEmployee.status}
-                    onChange={(e) =>
-                      onUpdateEmployee(selectedEmployee.id, {
-                        status: e.target.value as EmployeeStatus,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
-                  >
-                    <option value="Aktif">Aktif</option>
-                    <option value="Cuti">Cuti</option>
-                    <option value="Nonaktif">Nonaktif</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="edit-emp-shift" className="block text-xs font-medium text-slate-600 mb-1.5">
-                  Jadwal Shift
-                </label>
-                <select
-                  id="edit-emp-shift"
-                  value={selectedEmployee.shift}
-                  onChange={(e) => onUpdateEmployee(selectedEmployee.id, { shift: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+            <div className="flex items-center gap-2">
+              {canManage && selectedEmployee.employmentStatus !== 'offboarded' && (
+                <button
+                  type="button"
+                  onClick={() => setOffboardTarget(selectedEmployee)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold text-[#D64545] bg-[#FCECEC] hover:bg-[#D64545] hover:text-white transition-colors cursor-pointer"
                 >
-                  <option value="Reguler (09:00 – 18:00)">Reguler (09:00 – 18:00)</option>
-                  <option value="Pagi (08:30 – 17:30)">Pagi (08:30 – 17:30)</option>
-                  <option value="Fleksibel (10:00 – 19:00)">Fleksibel (10:00 – 19:00)</option>
-                </select>
-              </div>
-
-              <dl className="pt-4 border-t border-slate-200 space-y-3 text-xs">
-                <div className="flex justify-between">
-                  <dt className="text-slate-500">Email Kerja</dt>
-                  <dd className="font-mono text-slate-800">{selectedEmployee.email}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-slate-500">Lokasi Kerja</dt>
-                  <dd className="text-slate-800">{selectedEmployee.location}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-slate-500">Tanggal Bergabung</dt>
-                  <dd className="font-mono tabular-nums text-slate-800">
-                    {selectedEmployee.joinDate}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-slate-500">Kuota Cuti Tahunan</dt>
-                  <dd className="font-mono tabular-nums text-slate-800">
-                    Sisa {Math.max(0, selectedEmployee.annualLeaveQuota - selectedEmployee.annualLeaveUsed)} dari{' '}
-                    {selectedEmployee.annualLeaveQuota} hari
-                  </dd>
-                </div>
-              </dl>
+                  <UserMinus className="w-3.5 h-3.5" />
+                  Offboarding
+                </button>
+              )}
+              {!isEmployee && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="p-2 rounded-full text-[#625B6E] hover:bg-[#EFE4EC] cursor-pointer"
+                  aria-label="Tutup profil"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
+          </div>
 
-            <div className="p-5 border-t border-slate-200 flex justify-end">
+          {/* Secondary Tab Bar */}
+          <div className="px-5 pt-3 border-b border-[#EFE4EC] flex items-center gap-1 overflow-x-auto">
+            {(
+              [
+                ['overview', 'Overview'],
+                ['job', 'Pekerjaan'],
+                ['contracts', 'Kontrak'],
+                ['documents', 'Dokumen'],
+                ['attendance', 'Kehadiran'],
+                ['leave', 'Cuti'],
+                ['history', 'Histori'],
+              ] as [ProfileTab, string][]
+            ).map(([key, label]) => (
               <button
+                key={key}
                 type="button"
-                onClick={() => setSelectedEmployeeId(null)}
-                className="px-4 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+                onClick={() => setActiveTab(key)}
+                className={`px-4 py-2.5 text-xs font-bold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === key
+                    ? 'border-[#E60F6B] text-[#E60F6B]'
+                    : 'border-transparent text-[#625B6E] hover:text-[#1E1B24]'
+                }`}
               >
-                Selesai
+                {label}
               </button>
-            </div>
-          </aside>
-        </div>
+            ))}
+          </div>
+
+          <div className="p-5 text-xs">
+            {activeTab === 'overview' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {[
+                  ['Email Kerja', selectedEmployee.email],
+                  ['Telepon', selectedEmployee.phone],
+                  ['Lokasi Kerja', selectedEmployee.locationName],
+                  ['Shift Berlaku', selectedEmployee.shiftName],
+                  ['Tanggal Bergabung', selectedEmployee.joinDate],
+                  [
+                    'Atasan Langsung',
+                    employees.find((e) => e.id === selectedEmployee.managerId)?.name ?? 'Tidak ada (Top Level)',
+                  ],
+                ].map(([label, val]) => (
+                  <div key={label} className="p-3.5 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                    <p className="text-[11px] font-semibold text-[#625B6E]">{label}</p>
+                    <p className="text-xs font-bold text-[#1E1B24] mt-1">{val}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'job' && (
+              <div className="space-y-4">
+                <p className="text-[#625B6E]">
+                  Perubahan departemen, jabatan, atau status otomatis mencatat entri baru di tab Histori dengan tanggal efektif (US-06, BR-08).
+                </p>
+                {canManage && selectedEmployee.employmentStatus !== 'offboarded' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                    <div>
+                      <label className="block font-bold mb-1">Departemen</label>
+                      <select
+                        value={editDeptId}
+                        onChange={(e) => setEditDeptId(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      >
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Jabatan</label>
+                      <select
+                        value={editPosId}
+                        onChange={(e) => setEditPosId(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      >
+                        {positions.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.grade})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Status Kerja</label>
+                      <select
+                        value={editStatus}
+                        onChange={(e) => setEditStatus(e.target.value as EmploymentStatus)}
+                        className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      >
+                        <option value="probation">Probation</option>
+                        <option value="contract">Kontrak (PKWT)</option>
+                        <option value="permanent">Tetap (PKWTT)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Tanggal Efektif</label>
+                      <input
+                        type="date"
+                        value={effectiveDate}
+                        onChange={(e) => setEffectiveDate(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateEmployeeJob(selectedEmployee.id, {
+                            departmentId: editDeptId,
+                            positionId: editPosId,
+                            employmentStatus: editStatus,
+                            effectiveDate,
+                          })
+                        }
+                        className="px-5 py-2 rounded-full font-bold text-white bg-[#E60F6B] hover:bg-[#C40B5B] transition-colors cursor-pointer"
+                      >
+                        Simpan Perubahan Pekerjaan & Catat Histori
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                    Jabatan saat ini: <strong>{selectedEmployee.roleTitle}</strong> di departemen{' '}
+                    <strong>{selectedEmployee.departmentName}</strong>.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'contracts' && (
+              <div className="space-y-2.5">
+                {selectedEmployee.contracts.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between p-3.5 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]"
+                  >
+                    <div>
+                      <p className="font-bold text-[#1E1B24]">Kontrak {c.type}</p>
+                      <p className="text-[#625B6E] mt-0.5">
+                        Mulai {c.startDate} — {c.endDate ?? 'Tidak Terbatas (PKWTT)'}
+                      </p>
+                    </div>
+                    <StatusBadge status={c.status === 'Aktif' ? 'Disetujui' : 'Draft'} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'documents' && (
+              <div className="space-y-4">
+                {canManage && (
+                  <form onSubmit={handleDocumentSubmit} className="flex flex-wrap items-end gap-3 p-3.5 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                    <div className="flex-1 min-w-[180px]">
+                      <label className="block font-bold mb-1">Nama File Dokumen (PDF/JPG/PNG ≤ 5MB)</label>
+                      <input
+                        type="text"
+                        value={docName}
+                        onChange={(e) => setDocName(e.target.value)}
+                        placeholder="contoh: Adendum_Kontrak_2027.pdf"
+                        className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Kategori</label>
+                      <select
+                        value={docCategory}
+                        onChange={(e) => setDocCategory(e.target.value as EmployeeDocument['category'])}
+                        className="px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                      >
+                        <option>Kontrak</option>
+                        <option>Identitas</option>
+                        <option>NPWP/BPJS</option>
+                        <option>Sertifikat</option>
+                        <option>Lainnya</option>
+                      </select>
+                    </div>
+                    <label className="flex items-center gap-1.5 py-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={docVisible}
+                        onChange={(e) => setDocVisible(e.target.checked)}
+                        className="accent-[#E60F6B]"
+                      />
+                      Tampil ke karyawan
+                    </label>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-white bg-[#E60F6B] hover:bg-[#C40B5B] cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Unggah Privat
+                    </button>
+                  </form>
+                )}
+
+                <div className="space-y-2">
+                  {selectedEmployee.documents
+                    .filter((d) => canManage || d.visibleToEmployee)
+                    .map((d) => (
+                      <div key={d.id} className="flex items-center justify-between p-3 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                        <div className="flex items-center gap-2.5">
+                          <FileText className="w-4 h-4 text-[#E60F6B]" />
+                          <div>
+                            <p className="font-bold text-[#1E1B24]">{d.name}</p>
+                            <p className="text-[11px] text-[#625B6E]">
+                              {d.category} • {d.fileType} • {d.sizeKb} KB • Diunggah {d.uploadedAt}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-semibold text-[#16845B]">
+                          Privat ({d.visibleToEmployee ? 'Karyawan & HR' : 'Khusus HR'})
+                        </span>
+                      </div>
+                    ))}
+                  {selectedEmployee.documents.length === 0 && (
+                    <p className="text-[#625B6E]">Belum ada dokumen tersimpan.</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'attendance' && (
+              <div className="space-y-2">
+                {attendance
+                  .filter((a) => a.employeeId === selectedEmployee.id)
+                  .map((a) => (
+                    <div key={a.id} className="flex items-center justify-between p-3 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                      <div>
+                        <p className="font-bold text-[#1E1B24]">{a.workDate}</p>
+                        <p className="text-[11px] text-[#625B6E]">
+                          Masuk {a.checkIn ?? '—'} • Pulang {a.checkOut ?? '—'} • Durasi {formatMinutes(a.workedMinutes)}
+                        </p>
+                      </div>
+                      <StatusBadge status={a.status} />
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {activeTab === 'leave' && (
+              <div className="space-y-2">
+                {leaves
+                  .filter((l) => l.employeeId === selectedEmployee.id)
+                  .map((l) => (
+                    <div key={l.id} className="flex items-center justify-between p-3 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                      <div>
+                        <p className="font-bold text-[#1E1B24]">
+                          {l.leaveTypeName} ({l.days} hari kerja)
+                        </p>
+                        <p className="text-[11px] text-[#625B6E]">
+                          {l.startDate} s/d {l.endDate} — {l.reason}
+                        </p>
+                      </div>
+                      <StatusBadge status={l.status} />
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {activeTab === 'history' && (
+              <div className="space-y-2.5">
+                {selectedEmployee.histories.map((h) => (
+                  <div key={h.id} className="flex items-start gap-3 p-3 rounded-xl bg-[#FAF7FA] border border-[#EFE4EC]">
+                    <History className="w-4 h-4 text-[#E60F6B] mt-0.5 shrink-0" />
+                    <div>
+                      <p className="font-bold text-[#1E1B24]">
+                        {h.changeType} — <span className="font-mono text-[#E60F6B]">{h.effectiveDate}</span>
+                      </p>
+                      <p className="text-[#625B6E] mt-0.5">{h.summary}</p>
+                      <p className="text-[11px] text-[#8A8296] mt-0.5">Dicatat oleh: {h.actorName}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* Add Employee Modal */}
       {isAddOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-emp-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 id="add-emp-title" className="text-base font-bold text-slate-900">
-                Tambah Karyawan Baru
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsAddOpen(false)}
-                aria-label="Tutup modal tambah karyawan"
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden">
+            <div className="oxd-topbar-gradient px-5 py-4 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Tambah Karyawan Baru</h3>
+              <button type="button" onClick={() => setIsAddOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
               </button>
             </div>
-
-            <form onSubmit={handleAddSubmit} noValidate className="p-6 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <form onSubmit={handleAddSubmit} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="new-emp-name" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Nama Lengkap
-                  </label>
+                  <label className="block font-bold mb-1">NIP (Unik per Tenant)</label>
                   <input
-                    id="new-emp-name"
                     type="text"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Contoh: Bagas Mahendra"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+                    value={nip}
+                    onChange={(e) => setNip(e.target.value)}
+                    placeholder="LHR-2026-099"
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl font-mono"
                   />
                 </div>
                 <div>
-                  <label htmlFor="new-emp-email" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Email Kerja
-                  </label>
+                  <label className="block font-bold mb-1">Nama Lengkap</label>
                   <input
-                    id="new-emp-email"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Sari Wulandari"
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Email Kerja</label>
+                  <input
                     type="email"
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="bagas@perusahaan.id"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="sari@perusahaan.id"
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="new-emp-role" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Jabatan
-                  </label>
+                  <label className="block font-bold mb-1">No. Telepon</label>
                   <input
-                    id="new-emp-role"
                     type="text"
-                    value={newRoleTitle}
-                    onChange={(e) => setNewRoleTitle(e.target.value)}
-                    placeholder="Contoh: Data Analyst"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="0812-3456-7890"
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl"
                   />
                 </div>
                 <div>
-                  <label htmlFor="new-emp-dept" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Departemen
-                  </label>
+                  <label className="block font-bold mb-1">Departemen</label>
                   <select
-                    id="new-emp-dept"
-                    value={newDept}
-                    onChange={(e) => setNewDept(e.target.value as Department)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+                    value={departmentId}
+                    onChange={(e) => setDepartmentId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
                   >
-                    {DEPARTMENTS.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label htmlFor="new-emp-shift" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Shift
-                  </label>
+                  <label className="block font-bold mb-1">Jabatan</label>
                   <select
-                    id="new-emp-shift"
-                    value={newShift}
-                    onChange={(e) => setNewShift(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
+                    value={positionId}
+                    onChange={(e) => setPositionId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
                   >
-                    <option value="Reguler (09:00 – 18:00)">Reguler</option>
-                    <option value="Pagi (08:30 – 17:30)">Pagi</option>
+                    {positions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="new-emp-location" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Lokasi
-                  </label>
-                  <input
-                    id="new-emp-location"
-                    type="text"
-                    value={newLocation}
-                    onChange={(e) => setNewLocation(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
-                  />
+                  <label className="block font-bold mb-1">Lokasi</label>
+                  <select
+                    value={locationId}
+                    onChange={(e) => setLocationId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                  >
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
-                  <label htmlFor="new-emp-quota" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Kuota Cuti
-                  </label>
-                  <input
-                    id="new-emp-quota"
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={newQuota}
-                    onChange={(e) => setNewQuota(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:border-blue-600 outline-none"
-                  />
+                  <label className="block font-bold mb-1">Atasan Langsung</label>
+                  <select
+                    value={managerId}
+                    onChange={(e) => setManagerId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                  >
+                    <option value="">Tidak ada</option>
+                    {employees
+                      .filter((e) => e.employmentStatus !== 'offboarded')
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.name} ({e.roleTitle})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Shift</label>
+                  <select
+                    value={shiftId}
+                    onChange={(e) => setShiftId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                  >
+                    {shifts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Status Kerja</label>
+                  <select
+                    value={employmentStatus}
+                    onChange={(e) => setEmploymentStatus(e.target.value as EmploymentStatus)}
+                    className="w-full px-3 py-2 border border-[#E2D6DF] rounded-xl bg-white"
+                  >
+                    <option value="probation">Probation</option>
+                    <option value="contract">Kontrak (PKWT)</option>
+                    <option value="permanent">Tetap (PKWTT)</option>
+                  </select>
                 </div>
               </div>
 
-              {addError && <p className="text-xs text-red-700">{addError}</p>}
+              {formError && (
+                <div className="p-3 rounded-xl bg-[#FCECEC] border border-[#F4BDBD] text-[#D64545] font-semibold">
+                  {formError}
+                </div>
+              )}
 
-              <div className="pt-4 border-t border-slate-200 flex justify-end gap-3">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                  className="px-4 py-2 rounded-full font-bold text-[#625B6E] bg-[#F3EFF4] cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+                  className="px-5 py-2 rounded-full font-bold text-white bg-[#E60F6B] hover:bg-[#C40B5B] cursor-pointer"
                 >
                   Simpan Karyawan
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Offboarding Confirmation Modal (US-08, BR-05) */}
+      {offboardTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+            <div className="bg-[#D64545] px-5 py-4 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Proses Offboarding (BR-05)</h3>
+              <button type="button" onClick={() => setOffboardTarget(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-[#1E1B24]">
+                Anda akan menonaktifkan <strong>{offboardTarget.name}</strong>. Sesi akan dicabut, cuti berstatus Menunggu/masa depan dibatalkan, dan seluruh histori tetap tersimpan.
+              </p>
+
+              {subordinatesOfOffboardTarget.length > 0 && (
+                <div className="p-3 rounded-xl bg-[#FDF4E6] border border-[#F4D9AC] space-y-2">
+                  <p className="font-bold text-[#9E6510]">
+                    Karyawan ini memiliki {subordinatesOfOffboardTarget.length} bawahan langsung. Pilih atasan pengganti:
+                  </p>
+                  <select
+                    value={replacementManagerId}
+                    onChange={(e) => setReplacementManagerId(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#D99022] rounded-xl bg-white"
+                  >
+                    <option value="">— Pilih Atasan Pengganti —</option>
+                    {employees
+                      .filter(
+                        (e) => e.id !== offboardTarget.id && e.employmentStatus !== 'offboarded'
+                      )
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.name} ({e.roleTitle})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOffboardTarget(null)}
+                  className="px-4 py-2 rounded-full font-bold text-[#625B6E] bg-[#F3EFF4] cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={subordinatesOfOffboardTarget.length > 0 && !replacementManagerId}
+                  onClick={() => {
+                    onOffboardEmployee(offboardTarget.id, replacementManagerId || null);
+                    setOffboardTarget(null);
+                    setReplacementManagerId('');
+                  }}
+                  className="px-5 py-2 rounded-full font-bold text-white bg-[#D64545] hover:bg-[#B63434] disabled:opacity-50 cursor-pointer"
+                >
+                  Konfirmasi Offboarding
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
