@@ -1,0 +1,6 @@
+{
+  "name": "LokaHR — Prototipe HRIS & Absensi",
+  "description": "Prototipe frontend HRIS terpadu mencakup pendaftaran ruang kerja, notifikasi Gmail aktivasi & kredensial login, beranda HR & karyawan, manajemen karyawan, pengajuan cuti, serta detail & koreksi absensi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
